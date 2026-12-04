@@ -149,9 +149,9 @@ jobs:
         if: env.IS_MASTER_PUSH == 'true'
         uses: sigstore/cosign-installer@dc72c7d5c4d10cd6bcb8cf6e3fd625a9e5e537da # v3.7.0
 
-      - name: Sign Container Image (Keyless OIDC)
+      - name: Sign Container Image & Attestations (Keyless OIDC)
         if: env.IS_MASTER_PUSH == 'true'
-        run: cosign sign --yes ${{ env.IMAGE_REF }}@${{ steps.push.outputs.digest }}
+        run: cosign sign --yes --recursive "${{ env.IMAGE_REF }}@${{ steps.push.outputs.digest }}"
 
   deploy:
     name: Update GitOps Manifests for ArgoCD
