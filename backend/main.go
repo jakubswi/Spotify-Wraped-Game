@@ -16,6 +16,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"sort"
 
 	"github.com/gorilla/websocket"
 )
@@ -32,6 +33,8 @@ const (
 	StateVoting GameState = "VOTING"
 	StateReveal GameState = "REVEAL"
 	StateEnd    GameState = "END"
+    emptyLobbyTTL         = 2 * time.Minute
+	postGameTTL           = 10 * time.Minute
 )
 
 type User struct {
@@ -69,6 +72,8 @@ type Lobby struct {
 	Round              int
 	CleanupTimer       *time.Timer
 	Mutex              sync.Mutex
+	CreatedAt          time.Time
+    EndTimer           *time.Timer
 }
 
 type SpotifyUserSession struct {
@@ -587,29 +592,110 @@ func handleGetLobbies(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Access-Control-Allow-Origin", "*")
 	w.Header().Set("Content-Type", "application/json")
 
-	lobbiesMutex.Lock()
-	defer lobbiesMutex.Unlock()
-
 	type LobbyInfo struct {
 		ID          string `json:"id"`
 		HostID      string `json:"host_id"`
 		PlayerCount int    `json:"player_count"`
 		State       string `json:"state"`
+		CreatedAt   int64  `json:"created_at"`
 	}
 
+	lobbiesMutex.Lock()
 	activeLobbies := make([]LobbyInfo, 0, len(lobbies))
 	for id, lobby := range lobbies {
 		lobby.Mutex.Lock()
-		activeLobbies = append(activeLobbies, LobbyInfo{
-			ID:          id,
-			HostID:      lobby.HostID,
-			PlayerCount: len(lobby.Users),
-			State:       string(lobby.State),
-		})
+		if lobby.State == StateLobby {
+			connectedCount := 0
+			for _, u := range lobby.Users {
+				if u.Connected {
+					connectedCount++
+				}
+			}
+			if connectedCount > 0 {
+				activeLobbies = append(activeLobbies, LobbyInfo{
+					ID:          id,
+					HostID:      lobby.HostID,
+					PlayerCount: connectedCount,
+					State:       string(lobby.State),
+					CreatedAt:   lobby.CreatedAt.UnixMilli(),
+				})
+			}
+		}
 		lobby.Mutex.Unlock()
 	}
+	lobbiesMutex.Unlock()
+
+	sort.Slice(activeLobbies, func(i, j int) bool {
+		return activeLobbies[i].CreatedAt > activeLobbies[j].CreatedAt
+	})
 
 	json.NewEncoder(w).Encode(activeLobbies)
+}
+
+func deleteLobby(target *Lobby, reason string) {
+	lobbiesMutex.Lock()
+	if lobbies[target.ID] != target {
+		lobbiesMutex.Unlock()
+		return
+	}
+	delete(lobbies, target.ID)
+	lobbiesMutex.Unlock()
+
+	target.Mutex.Lock()
+	if target.CleanupTimer != nil {
+		target.CleanupTimer.Stop()
+		target.CleanupTimer = nil
+	}
+	if target.EndTimer != nil {
+		target.EndTimer.Stop()
+		target.EndTimer = nil
+	}
+	for _, u := range target.Users {
+		if u.Connected && u.Send != nil {
+			select {
+			case u.Send <- map[string]interface{}{
+				"type":   "LOBBY_CLOSED",
+				"reason": reason,
+			}:
+			default:
+			}
+			close(u.Send)
+			u.Send = nil
+			u.Connected = false
+		}
+	}
+	target.Mutex.Unlock()
+
+	slog.Info("Deleted lobby", "lobby_id", target.ID, "reason", reason)
+}
+
+func deleteLobbyIfEmpty(target *Lobby, reason string) {
+	lobbiesMutex.Lock()
+	if lobbies[target.ID] != target {
+		lobbiesMutex.Unlock()
+		return
+	}
+	target.Mutex.Lock()
+	for _, u := range target.Users {
+		if u.Connected {
+			target.Mutex.Unlock()
+			lobbiesMutex.Unlock()
+			return
+		}
+	}
+	delete(lobbies, target.ID)
+	if target.CleanupTimer != nil {
+		target.CleanupTimer.Stop()
+		target.CleanupTimer = nil
+	}
+	if target.EndTimer != nil {
+		target.EndTimer.Stop()
+		target.EndTimer = nil
+	}
+	target.Mutex.Unlock()
+	lobbiesMutex.Unlock()
+
+	slog.Info("Deleted empty lobby", "lobby_id", target.ID, "reason", reason)
 }
 
 func handleSpotifySearch(w http.ResponseWriter, r *http.Request) {
@@ -689,36 +775,24 @@ func handleConnections(w http.ResponseWriter, r *http.Request) {
     			}
 
     			if connectedCount == 0 {
-    				if currentLobby.State == StateLobby {
-    					currentLobby.Mutex.Unlock()
-    					lobbiesMutex.Lock()
-    					delete(lobbies, currentLobby.ID)
-    					lobbiesMutex.Unlock()
-    				} else {
-    					lobbyToClean := currentLobby
-    					if lobbyToClean.CleanupTimer != nil {
-    						lobbyToClean.CleanupTimer.Stop()
-    					}
-    					lobbyToClean.CleanupTimer = time.AfterFunc(2*time.Minute, func() {
-    						lobbyToClean.Mutex.Lock()
-    						stillEmpty := true
-    						for _, u := range lobbyToClean.Users {
-    							if u.Connected {
-    								stillEmpty = false
-    								break
-    							}
-    						}
-    						lobbyToClean.Mutex.Unlock()
-
-    						if stillEmpty {
-    							lobbiesMutex.Lock()
-    							delete(lobbies, lobbyToClean.ID)
-    							lobbiesMutex.Unlock()
-    							slog.Info("Cleaned up abandoned active lobby", "lobby_id", lobbyToClean.ID)
-    						}
-    					})
-    					currentLobby.Mutex.Unlock()
-    				}
+                	if currentLobby.State == StateLobby {
+                		lobbyToClean := currentLobby
+                		currentLobby.Mutex.Unlock()
+                		deleteLobbyIfEmpty(lobbyToClean, "empty_lobby")
+                	} else {
+                		lobbyToClean := currentLobby
+                		delay := emptyLobbyTTL
+                		if lobbyToClean.State == StateEnd {
+                			delay = 30 * time.Second
+                		}
+                		if lobbyToClean.CleanupTimer != nil {
+                			lobbyToClean.CleanupTimer.Stop()
+                		}
+                		lobbyToClean.CleanupTimer = time.AfterFunc(delay, func() {
+                			deleteLobbyIfEmpty(lobbyToClean, "abandoned")
+                		})
+                		currentLobby.Mutex.Unlock()
+                	}
     			} else {
     				currentLobby.Mutex.Unlock()
     				broadcastLobbyState(currentLobby)
@@ -757,6 +831,7 @@ func handleConnections(w http.ResponseWriter, r *http.Request) {
                     Users:              make(map[string]*User),
                     State:              StateLobby,
                     Votes:              make(map[string]string),
+                    CreatedAt:          time.Now(),
                 }
             }
             currentLobby = lobbies[lobbyID]
@@ -940,6 +1015,10 @@ func handleConnections(w http.ResponseWriter, r *http.Request) {
 					currentLobby.Mutex.Unlock()
 				}
 			}
+        case "CLOSE_LOBBY":
+        	if currentLobby != nil && userID == currentLobby.HostID {
+        		deleteLobby(currentLobby, "host_closed")
+        	}
 
 		default:
 			slog.Warn("Unknown WebSocket action received", "action", action, "user_id", userID)
@@ -974,12 +1053,18 @@ func writePump(ws *websocket.Conn, send chan interface{}) {
 func playNextSong(lobby *Lobby) {
 	lobby.Mutex.Lock()
 	if len(lobby.AllSongs) == 0 {
-		lobby.State = StateEnd
-		lobby.PlaybackError = ""
-		lobby.Mutex.Unlock()
-		broadcastLobbyState(lobby)
-		return
-	}
+    	lobby.State = StateEnd
+    	lobby.PlaybackError = ""
+    	if lobby.EndTimer != nil {
+    		lobby.EndTimer.Stop()
+    	}
+    	lobby.EndTimer = time.AfterFunc(postGameTTL, func() {
+    		deleteLobby(lobby, "game_finished_ttl")
+    	})
+    	lobby.Mutex.Unlock()
+    	broadcastLobbyState(lobby)
+    	return
+    }
 
 	lobby.CurrentSong = &lobby.AllSongs[0]
 	lobby.AllSongs = lobby.AllSongs[1:]

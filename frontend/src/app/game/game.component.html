@@ -15,8 +15,44 @@
   <main class="app-main">
     <section class="entry-screen" *ngIf="!state" aria-labelledby="entry-title">
       <div class="entry-card">
-        <h1 id="entry-title">Join game</h1>
-        <form class="join-form" (ngSubmit)="join()">
+        <div class="room-finder">
+          <div class="room-finder-heading">
+            <div>
+              <h1 id="entry-title" style="margin: 0 0 4px; text-align: left;">Open lobbies</h1>
+              <p class="muted-copy">Pick a waiting room or start a new one below.</p>
+            </div>
+            <span class="room-count">{{ openLobbies.length }} open</span>
+          </div>
+
+          <p class="search-error" *ngIf="lobbyNotice">{{ lobbyNotice }}</p>
+
+          <div class="room-list" *ngIf="openLobbies.length > 0; else noLobbies">
+            <button
+              type="button"
+              class="room-item"
+              *ngFor="let lobby of openLobbies"
+              [class.is-selected]="lobbyId.trim().toUpperCase() === lobby.id"
+              (click)="selectLobby(lobby)">
+          <span class="room-info">
+            <strong>{{ lobby.id }}</strong>
+            <span>Host: {{ lobby.host_id }}</span>
+            <small>{{ lobby.player_count }} {{ lobby.player_count === 1 ? 'player' : 'players' }} waiting</small>
+          </span>
+              <span class="room-action">
+            <span class="room-arrow">↗</span>
+          </span>
+            </button>
+          </div>
+
+          <ng-template #noLobbies>
+            <p class="muted-copy">
+              {{ isLoadingLobbies ? 'Loading open lobbies…' : 'No open lobbies yet. Create one below.' }}
+            </p>
+          </ng-template>
+
+          <div class="or-divider"><span></span><small>OR CREATE / JOIN BY CODE</small><span></span></div>
+
+          <form class="join-form" (ngSubmit)="join()">
           <label class="field-label" for="lobby-code">Lobby number</label>
           <input
             id="lobby-code"
@@ -42,13 +78,14 @@
             Enter Game
           </button>
         </form>
-        <div class="spotify-host-box" style="margin-top: 1.25rem; text-align: center;">
-          <p *ngIf="spotifyAuthenticated" class="small-tag">
-            ✓ Spotify Connected{{ spotifyDisplayName ? ' (' + spotifyDisplayName + ')' : '' }}
-          </p>
-          <button *ngIf="!spotifyAuthenticated" type="button" class="button button-dark button-wide" (click)="connectSpotify()">
-            Connect Spotify (Required for Host)
-          </button>
+          <div class="spotify-host-box" style="margin-top: 1.25rem; text-align: center;">
+            <p *ngIf="spotifyAuthenticated" class="small-tag">
+              ✓ Spotify Connected{{ spotifyDisplayName ? ' (' + spotifyDisplayName + ')' : '' }}
+            </p>
+            <button *ngIf="!spotifyAuthenticated" type="button" class="button button-dark button-wide" (click)="connectSpotify()">
+              Connect Spotify (Required for Host)
+            </button>
+          </div>
         </div>
       </div>
     </section>
@@ -244,6 +281,14 @@
             </a>
           </div>
         </section>
+        <div style="display: flex; gap: 10px; justify-content: center; margin-top: 1.25rem; flex-wrap: wrap;">
+          <button type="button" class="button button-dark" (click)="leaveLobby()">
+            Back to lobbies
+          </button>
+          <button *ngIf="isHost" type="button" class="button button-dark" (click)="closeLobby()">
+            Close room
+          </button>
+        </div>
       </section>
     </section>
   </main>

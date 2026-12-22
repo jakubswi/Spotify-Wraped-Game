@@ -1,9 +1,10 @@
 import { Component, OnDestroy, OnInit } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
-import { GameService, GameState } from '../services/game.service';
+import { GameService, GameState, LobbyInfo } from '../services/game.service';
 import { SpotifyService } from '../services/spotify.service';
-import { Subscription } from 'rxjs';
+import { of, Subscription, timer } from 'rxjs';
+import { catchError, switchMap } from 'rxjs/operators';
 import { DomSanitizer, SafeResourceUrl } from '@angular/platform-browser';
 
 @Component({
@@ -32,6 +33,12 @@ export class GameComponent implements OnInit, OnDestroy {
   spotifyEmbedUrl: SafeResourceUrl | null = null;
   private currentEmbedTrackId = '';
 
+  openLobbies: LobbyInfo[] = [];
+  isLoadingLobbies = false;
+  lobbyNotice = '';
+  private lobbiesPollSub: Subscription | null = null;
+  private closedSub!: Subscription;
+
   constructor(
     public gameService: GameService,
     private spotifyService: SpotifyService,
@@ -54,8 +61,12 @@ export class GameComponent implements OnInit, OnDestroy {
         this.state = null;
         this.spotifyEmbedUrl = null;
         this.currentEmbedTrackId = '';
+        this.startLobbyPolling();
         return;
       }
+
+      this.stopLobbyPolling();
+      this.lobbyNotice = '';
 
       if (this.state?.state !== newState.state) {
         if (newState.state === 'SUBMIT') {
@@ -92,6 +103,13 @@ export class GameComponent implements OnInit, OnDestroy {
       }
 
       this.state = newState;
+    });
+    this.closedSub = this.gameService.lobbyClosed$.subscribe(reason => {
+      this.lobbyNotice =
+        reason === 'host_closed'
+          ? 'The host closed the room.'
+          : 'The game ended and the room was closed.';
+      this.lobbyId = '';
     });
   }
 
@@ -216,5 +234,42 @@ export class GameComponent implements OnInit, OnDestroy {
     if (this.hasVoted || player === this.gameService.username) return;
     this.gameService.sendAction('CAST_VOTE', { player });
     this.hasVoted = true;
+  }
+
+  private startLobbyPolling(): void {
+    if (this.lobbiesPollSub) return;
+    this.isLoadingLobbies = true;
+    this.lobbiesPollSub = timer(0, 4000)
+      .pipe(switchMap(() => this.gameService.getLobbies().pipe(catchError(() => of(null)))))
+      .subscribe(lobbies => {
+        this.isLoadingLobbies = false;
+        if (lobbies !== null) {
+          this.openLobbies = lobbies;
+        }
+      });
+  }
+
+  private stopLobbyPolling(): void {
+    this.lobbiesPollSub?.unsubscribe();
+    this.lobbiesPollSub = null;
+  }
+
+  selectLobby(lobby: LobbyInfo): void {
+    this.lobbyId = lobby.id;
+    if (this.username.trim()) {
+      this.join();
+    } else {
+      document.getElementById('player-name')?.focus();
+    }
+  }
+
+  leaveLobby(): void {
+    this.lobbyId = '';
+    this.gameService.disconnect();
+  }
+
+  closeLobby(): void {
+    if (!this.isHost) return;
+    this.gameService.sendAction('CLOSE_LOBBY');
   }
 }

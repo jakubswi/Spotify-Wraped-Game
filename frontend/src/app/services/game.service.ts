@@ -1,5 +1,14 @@
+import { HttpClient } from '@angular/common/http';
 import { Injectable, OnDestroy } from '@angular/core';
-import { BehaviorSubject } from 'rxjs';
+import { BehaviorSubject, Observable, Subject } from 'rxjs';
+
+export interface LobbyInfo {
+  id: string;
+  host_id: string;
+  player_count: number;
+  state: string;
+  created_at: number;
+}
 
 export interface Song {
   id: string;
@@ -41,6 +50,14 @@ export class GameService implements OnDestroy {
     return `${protocol}//${window.location.host}/ws`;
   }
 
+  public lobbyClosed$ = new Subject<string>();
+
+  constructor(private http: HttpClient) {}
+
+  getLobbies(): Observable<LobbyInfo[]> {
+    return this.http.get<LobbyInfo[]>('/api/lobbies');
+  }
+
   connect(lobbyId: string, username: string) {
     const cleanLobbyId = lobbyId.trim().toUpperCase();
     const cleanUsername = username.trim();
@@ -72,7 +89,7 @@ export class GameService implements OnDestroy {
 
     this.ws.onmessage = (event) => {
       try {
-        const data: GameState & { type?: string } = JSON.parse(event.data);
+        const data: GameState & { type?: string; reason?: string } = JSON.parse(event.data);
         if (data.type === 'STATE_UPDATE') {
           const prev = this.gameState$.value;
 
@@ -87,6 +104,10 @@ export class GameService implements OnDestroy {
           }
 
           this.gameState$.next(data);
+        } else if (data.type === 'LOBBY_CLOSED') {
+          const reason = data.reason ?? 'This lobby has been closed.';
+          this.disconnect();
+          this.lobbyClosed$.next(reason);
         }
       } catch (e) {
         console.error('Failed to parse WebSocket payload', e);
