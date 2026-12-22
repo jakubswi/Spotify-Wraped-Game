@@ -120,9 +120,9 @@ func generateRandomHex(n int) string {
 }
 
 func getRedirectURI(r *http.Request) string {
-	if configured := getSecret("SPOTIFY_REDIRECT_URI", "SPOTIFY_REDIRECT_URI"); configured != "" {
-		return configured
-	}
+	if redirectURI := strings.TrimSpace(os.Getenv("SPOTIFY_REDIRECT_URI")); redirectURI != "" {
+            return redirectURI
+    }
 	scheme := "http"
 	if proto := r.Header.Get("X-Forwarded-Proto"); proto != "" {
 		scheme = proto
