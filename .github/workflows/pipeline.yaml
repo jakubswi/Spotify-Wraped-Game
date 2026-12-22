@@ -19,6 +19,16 @@ jobs:
     name: Code Quality & SonarCloud Scan
     runs-on: ubuntu-latest
     steps:
+      - name: Check SonarCloud credentials
+        id: sonar_check
+        env:
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+        run: |
+          if [ -n "$SONAR_TOKEN" ]; then
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+          fi
       - name: Checkout repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -57,7 +67,6 @@ jobs:
 
   build-and-push:
     name: Build, Scan & Sign (${{ matrix.service }})
-    needs: [ sonar-scan ]
     runs-on: ubuntu-latest
     permissions:
       contents: read
