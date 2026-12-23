@@ -223,7 +223,7 @@
           <div class="equalizer" aria-hidden="true"><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span></div>
         </div>
 
-        <div *ngIf="state.current_song?.owner_id !== gameService.username" class="voting-section">
+        <div *ngIf="!isCurrentUserOwner" class="voting-section">
           <div class="voting-heading"><div><h2>Who submitted this song?</h2><p>Pick one person. No changing your mind.</p></div><span class="small-tag">YOUR VOTE</span></div>
           <div class="vote-grid" *ngIf="!hasVoted">
             <button class="vote-player" type="button" *ngFor="let player of state.players; let i = index" (click)="voteForPlayer(player)" [disabled]="player === gameService.username">
@@ -234,7 +234,13 @@
           </div>
           <div *ngIf="hasVoted" class="vote-locked surface-panel"><span class="vote-locked-icon">✓</span><div><strong>Vote locked in.</strong><p>Now we wait. The reveal is coming.</p></div><span class="pulse-dot"></span></div>
         </div>
-        <div *ngIf="state.current_song?.owner_id === gameService.username" class="owner-wait surface-panel"><span class="owner-wait-icon">♫</span><div><strong>They’re guessing your song.</strong><p>Keep a straight face. Your reveal is up next.</p></div></div>
+        <div *ngIf="isCurrentUserOwner" class="owner-wait surface-panel">
+  <span class="owner-wait-icon">♫</span>
+  <div>
+    <strong>They’re guessing your song.</strong>
+    <p>Keep a straight face. Your reveal is up next.</p>
+  </div>
+</div>
       </section>
 
       <!-- Reveal -->
@@ -243,7 +249,7 @@
         <div class="reveal-content">
           <p class="eyebrow eyebrow-muted">THE REVEAL</p>
           <div class="reveal-record" aria-hidden="true"></div>
-          <h1>It was <em>{{ state.current_song?.owner_id }}</em><span>.</span></h1>
+          <h1>It was <em>{{ currentOwnersLabel }}</em><span>.</span></h1>
           <p class="reveal-song" *ngIf="state.current_song?.name">“{{ state.current_song?.name }}”<span *ngIf="state.current_song?.artist"> · {{ state.current_song?.artist }}</span></p>
           <p class="reveal-description">The room has made its calls. Here’s how everyone read the clues.</p>
         </div>
@@ -251,8 +257,8 @@
           <div class="panel-heading"><div><h2>The room’s guesses</h2><p>Every vote, out in the open.</p></div><span class="small-tag">RECEIPTS</span></div>
           <div class="vote-recap-row" *ngFor="let vote of state.votes | keyvalue">
             <span class="recap-voter">{{ vote.key }}</span><span class="recap-guessed">guessed</span><strong>{{ vote.value }}</strong>
-            <span class="correct-label" *ngIf="vote.value === state.current_song?.owner_id">Correct</span>
-            <span class="incorrect-label" *ngIf="vote.value !== state.current_song?.owner_id">Missed</span>
+            <span class="correct-label" *ngIf="isOwner(vote.value)">Correct</span>
+            <span class="incorrect-label" *ngIf="!isOwner(vote.value)">Missed</span>
           </div>
         </section>
         <button *ngIf="isHost" type="button" class="button button-primary reveal-next" (click)="startGame()">Next track <span>↗</span></button>

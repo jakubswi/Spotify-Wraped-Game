@@ -272,4 +272,21 @@ export class GameComponent implements OnInit, OnDestroy {
     if (!this.isHost) return;
     this.gameService.sendAction('CLOSE_LOBBY');
   }
+
+  get isCurrentUserOwner(): boolean {
+    return this.isOwner(this.gameService.username);
+  }
+
+  get currentOwnersLabel(): string {
+    const owners = this.state?.current_song?.owner_ids ?? [];
+    if (owners.length <= 1) return owners[0] ?? '';
+    return `${owners.slice(0, -1).join(', ')} & ${owners[owners.length - 1]}`;
+  }
+
+  isOwner(player: unknown): boolean {
+    if (typeof player !== 'string') return false;
+    const target = player.trim().toLowerCase();
+    return (this.state?.current_song?.owner_ids ?? [])
+      .some((owner: string) => owner.trim().toLowerCase() === target);
+  }
 }

@@ -48,12 +48,12 @@ type User struct {
 }
 
 type Song struct {
-	ID      string `json:"id"`
-	URI     string `json:"uri"`
-	Name    string `json:"name"`
-	Artist  string `json:"artist"`
-	Img     string `json:"img"`
-	OwnerID string `json:"owner_id"`
+	ID       string   `json:"id"`
+	URI      string   `json:"uri"`
+	Name     string   `json:"name"`
+	Artist   string   `json:"artist"`
+	Img      string   `json:"img"`
+	OwnerIDs []string `json:"owner_ids"`
 }
 
 type Lobby struct {
@@ -84,6 +84,10 @@ type SpotifyUserSession struct {
 	Mutex        sync.Mutex
 }
 
+type RoundTrack struct {
+    Track    SpotifyTrack `json:"track"`
+    OwnerIDs []string     `json:"ownerIds"`
+
 var lobbies = make(map[string]*Lobby)
 var lobbiesMutex = sync.Mutex{}
 
@@ -101,6 +105,89 @@ func getStringField(m map[string]interface{}, keys ...string) string {
 		}
 	}
 	return ""
+}
+
+func buildRoundTracks(submissions []Submission) []RoundTrack {
+    byTrack := make(map[string]int)
+    var tracks []RoundTrack
+
+    for _, sub := range submissions {
+        key := sub.Track.ID
+        if idx, exists := byTrack[key]; exists {
+            if !slices.Contains(tracks[idx].OwnerIDs, sub.PlayerID) {
+                tracks[idx].OwnerIDs = append(tracks[idx].OwnerIDs, sub.PlayerID)
+            }
+            continue
+        }
+        byTrack[key] = len(tracks)
+        tracks = append(tracks, RoundTrack{
+            Track:    sub.Track,
+            OwnerIDs: []string{sub.PlayerID},
+        })
+    }
+    return tracks
+}
+
+func isSongOwner(song *Song, userID string) bool {
+	if song == nil {
+		return false
+	}
+	target := strings.TrimSpace(userID)
+	if target == "" {
+		return false
+	}
+	for _, owner := range song.OwnerIDs {
+		if strings.EqualFold(strings.TrimSpace(owner), target) {
+			return true
+		}
+	}
+	return false
+}
+
+func deduplicateSongs(songs []Song) []Song {
+	indexByKey := make(map[string]int, len(songs))
+	unique := make([]Song, 0, len(songs))
+
+	for _, s := range songs {
+		key := strings.ToLower(strings.TrimSpace(s.ID))
+		if key == "" {
+			key = strings.ToLower(strings.TrimSpace(s.URI))
+		}
+		if key == "" {
+			key = strings.ToLower(strings.TrimSpace(s.Name)) + "|" + strings.ToLower(strings.TrimSpace(s.Artist))
+		}
+
+		if idx, exists := indexByKey[key]; exists {
+			for _, owner := range s.OwnerIDs {
+				if !isSongOwner(&unique[idx], owner) {
+					unique[idx].OwnerIDs = append(unique[idx].OwnerIDs, owner)
+				}
+			}
+			continue
+		}
+
+		owners := make([]string, 0, len(s.OwnerIDs))
+		for _, owner := range s.OwnerIDs {
+			clean := strings.TrimSpace(owner)
+			if clean == "" {
+				continue
+			}
+			dup := false
+			for _, existing := range owners {
+				if strings.EqualFold(existing, clean) {
+					dup = true
+					break
+				}
+			}
+			if !dup {
+				owners = append(owners, clean)
+			}
+		}
+		s.OwnerIDs = owners
+		indexByKey[key] = len(unique)
+		unique = append(unique, s)
+	}
+	return unique
 }
 
 func getSecret(name string, envFallback string) string {
@@ -902,7 +989,7 @@ func handleConnections(w http.ResponseWriter, r *http.Request) {
 					Name:    getStringField(songMap, "name"),
 					Artist:  getStringField(songMap, "artist"),
 					Img:     getStringField(songMap, "img"),
-					OwnerID: userID,
+					OwnerIDs: []string{userID}
 				})
 			}
 
@@ -935,6 +1022,10 @@ func handleConnections(w http.ResponseWriter, r *http.Request) {
 						currentLobby.Mutex.Unlock()
 						continue
 					}
+					currentLobby.AllSongs = deduplicateSongs(currentLobby.AllSongs)
+					rand.Shuffle(len(currentLobby.AllSongs), func(i, j int) {
+						currentLobby.AllSongs[i], currentLobby.AllSongs[j] = currentLobby.AllSongs[j], currentLobby.AllSongs[i]
+					})
 					rand.Shuffle(len(currentLobby.AllSongs), func(i, j int) {
 						currentLobby.AllSongs[i], currentLobby.AllSongs[j] = currentLobby.AllSongs[j], currentLobby.AllSongs[i]
 					})
@@ -981,6 +1072,9 @@ func handleConnections(w http.ResponseWriter, r *http.Request) {
 			if currentLobby == nil {
 				continue
 			}
+			if !isSongOwner(currentLobby.CurrentSong, userID) {
+				currentLobby.Votes[userID] = votedFor
+			}
 			votedFor := getStringField(msg, "voted_for", "vote", "player", "target")
 			if votedFor == "" {
 				continue
@@ -1002,7 +1096,7 @@ func handleConnections(w http.ResponseWriter, r *http.Request) {
 					currentLobby.State = StateReveal
 					sessionID := currentLobby.HostSpotifySession
 					for voter, votedFor := range currentLobby.Votes {
-						if strings.EqualFold(strings.TrimSpace(votedFor), strings.TrimSpace(currentLobby.CurrentSong.OwnerID)) {
+						if isSongOwner(currentLobby.CurrentSong, votedFor) {
 							if voterUser, exists := currentLobby.Users[voter]; exists {
 								voterUser.Score += 100
 							}
@@ -1129,8 +1223,10 @@ func broadcastLobbyState(lobby *Lobby) {
 		}
 		if lobby.State == StateVoting && lobby.CurrentSong != nil {
 			songCopy := *lobby.CurrentSong
-			if user.ID != lobby.CurrentSong.OwnerID {
-				songCopy.OwnerID = ""
+			if isSongOwner(&songCopy, user.ID) {
+				songCopy.OwnerIDs = []string{user.ID}
+			} else {
+				songCopy.OwnerIDs = []string{}
 			}
 			userMsg["current_song"] = songCopy
 		}
