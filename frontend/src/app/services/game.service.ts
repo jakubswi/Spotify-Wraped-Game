@@ -98,7 +98,7 @@ export class GameService implements OnDestroy {
             data.current_song &&
             prev.round === data.round &&
             prev.current_song.uri === data.current_song.uri &&
-            prev.current_song.owner_id === data.current_song.owner_id
+            this.sameOwnerIds(prev.current_song.owner_ids, data.current_song.owner_ids)
           ) {
             data.current_song = prev.current_song;
           }
@@ -148,6 +148,12 @@ export class GameService implements OnDestroy {
       this.ws = null;
     }
     this.gameState$.next(null);
+  }
+  
+  private sameOwnerIds(a?: string[], b?: string[]): boolean {
+  const left = a ?? [];
+  const right = b ?? [];
+  return left.length === right.length && left.every((id, i) => id === right[i]);
   }
 
   ngOnDestroy() {

@@ -13,10 +13,10 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"sort"
 	"strings"
 	"sync"
 	"time"
-	"sort"
 
 	"github.com/gorilla/websocket"
 )
@@ -28,13 +28,13 @@ var upgrader = websocket.Upgrader{
 type GameState string
 
 const (
-	StateLobby  GameState = "LOBBY"
-	StateSubmit GameState = "SUBMIT"
-	StateVoting GameState = "VOTING"
-	StateReveal GameState = "REVEAL"
-	StateEnd    GameState = "END"
-    emptyLobbyTTL         = 2 * time.Minute
-	postGameTTL           = 10 * time.Minute
+	StateLobby    GameState = "LOBBY"
+	StateSubmit   GameState = "SUBMIT"
+	StateVoting   GameState = "VOTING"
+	StateReveal   GameState = "REVEAL"
+	StateEnd      GameState = "END"
+	emptyLobbyTTL           = 2 * time.Minute
+	postGameTTL             = 10 * time.Minute
 )
 
 type User struct {
@@ -73,7 +73,7 @@ type Lobby struct {
 	CleanupTimer       *time.Timer
 	Mutex              sync.Mutex
 	CreatedAt          time.Time
-    EndTimer           *time.Timer
+	EndTimer           *time.Timer
 }
 
 type SpotifyUserSession struct {
@@ -85,8 +85,9 @@ type SpotifyUserSession struct {
 }
 
 type RoundTrack struct {
-    Track    SpotifyTrack `json:"track"`
-    OwnerIDs []string     `json:"ownerIds"`
+	Track    SpotifyTrack `json:"track"`
+	OwnerIDs []string     `json:"ownerIds"`
+}
 
 var lobbies = make(map[string]*Lobby)
 var lobbiesMutex = sync.Mutex{}
@@ -105,27 +106,6 @@ func getStringField(m map[string]interface{}, keys ...string) string {
 		}
 	}
 	return ""
-}
-
-func buildRoundTracks(submissions []Submission) []RoundTrack {
-    byTrack := make(map[string]int)
-    var tracks []RoundTrack
-
-    for _, sub := range submissions {
-        key := sub.Track.ID
-        if idx, exists := byTrack[key]; exists {
-            if !slices.Contains(tracks[idx].OwnerIDs, sub.PlayerID) {
-                tracks[idx].OwnerIDs = append(tracks[idx].OwnerIDs, sub.PlayerID)
-            }
-            continue
-        }
-        byTrack[key] = len(tracks)
-        tracks = append(tracks, RoundTrack{
-            Track:    sub.Track,
-            OwnerIDs: []string{sub.PlayerID},
-        })
-    }
-    return tracks
 }
 
 func isSongOwner(song *Song, userID string) bool {
@@ -208,8 +188,8 @@ func generateRandomHex(n int) string {
 
 func getRedirectURI(r *http.Request) string {
 	if redirectURI := strings.TrimSpace(os.Getenv("SPOTIFY_REDIRECT_URI")); redirectURI != "" {
-            return redirectURI
-    }
+		return redirectURI
+	}
 	scheme := "http"
 	if proto := r.Header.Get("X-Forwarded-Proto"); proto != "" {
 		scheme = proto
@@ -363,14 +343,14 @@ func handleSpotifyLogin(w http.ResponseWriter, r *http.Request) {
 
 	state := generateRandomHex(16)
 	http.SetCookie(w, &http.Cookie{
-        Name:     "spotify_oauth_state",
-        Value:    state,
-        Path:     "/",
-        MaxAge:   300,
-        HttpOnly: true,
-        Secure:   true,
-        SameSite: http.SameSiteLaxMode,
-    })
+		Name:     "spotify_oauth_state",
+		Value:    state,
+		Path:     "/",
+		MaxAge:   300,
+		HttpOnly: true,
+		Secure:   true,
+		SameSite: http.SameSiteLaxMode,
+	})
 
 	scopes := strings.Join([]string{
 		"playlist-modify-private",
@@ -462,16 +442,16 @@ func handleSpotifyCallback(w http.ResponseWriter, r *http.Request) {
 	spotifySessionsMutex.Unlock()
 
 	http.SetCookie(w, &http.Cookie{
-        Name:     "spotify_oauth_state",
-        Value:    "",
-        Path:     "/",
-        MaxAge:   -1,
-        HttpOnly: true,
-        Secure:   true,
-        SameSite: http.SameSiteLaxMode,
-    })
+		Name:     "spotify_oauth_state",
+		Value:    "",
+		Path:     "/",
+		MaxAge:   -1,
+		HttpOnly: true,
+		Secure:   true,
+		SameSite: http.SameSiteLaxMode,
+	})
 
-    http.SetCookie(w, &http.Cookie{
+	http.SetCookie(w, &http.Cookie{
 		Name:     "spotify_session",
 		Value:    sessionID,
 		Path:     "/",
@@ -839,54 +819,54 @@ func handleConnections(w http.ResponseWriter, r *http.Request) {
 	var currentLobby *Lobby
 
 	defer func() {
-    		if currentLobby != nil && userID != "" {
-    			currentLobby.Mutex.Lock()
-    			if user, exists := currentLobby.Users[userID]; exists && user.Conn == ws {
-    				if user.Connected && user.Send != nil {
-    					close(user.Send)
-    				}
-    				user.Send = nil
-    				user.Conn = nil
-    				user.Connected = false
+		if currentLobby != nil && userID != "" {
+			currentLobby.Mutex.Lock()
+			if user, exists := currentLobby.Users[userID]; exists && user.Conn == ws {
+				if user.Connected && user.Send != nil {
+					close(user.Send)
+				}
+				user.Send = nil
+				user.Conn = nil
+				user.Connected = false
 
-    				if currentLobby.State == StateLobby {
-    					delete(currentLobby.Users, userID)
-    				}
-    			}
+				if currentLobby.State == StateLobby {
+					delete(currentLobby.Users, userID)
+				}
+			}
 
-    			connectedCount := 0
-    			for _, u := range currentLobby.Users {
-    				if u.Connected {
-    					connectedCount++
-    				}
-    			}
+			connectedCount := 0
+			for _, u := range currentLobby.Users {
+				if u.Connected {
+					connectedCount++
+				}
+			}
 
-    			if connectedCount == 0 {
-                	if currentLobby.State == StateLobby {
-                		lobbyToClean := currentLobby
-                		currentLobby.Mutex.Unlock()
-                		deleteLobbyIfEmpty(lobbyToClean, "empty_lobby")
-                	} else {
-                		lobbyToClean := currentLobby
-                		delay := emptyLobbyTTL
-                		if lobbyToClean.State == StateEnd {
-                			delay = 30 * time.Second
-                		}
-                		if lobbyToClean.CleanupTimer != nil {
-                			lobbyToClean.CleanupTimer.Stop()
-                		}
-                		lobbyToClean.CleanupTimer = time.AfterFunc(delay, func() {
-                			deleteLobbyIfEmpty(lobbyToClean, "abandoned")
-                		})
-                		currentLobby.Mutex.Unlock()
-                	}
-    			} else {
-    				currentLobby.Mutex.Unlock()
-    				broadcastLobbyState(currentLobby)
-    			}
-    		}
-    		ws.Close()
-    	}()
+			if connectedCount == 0 {
+				if currentLobby.State == StateLobby {
+					lobbyToClean := currentLobby
+					currentLobby.Mutex.Unlock()
+					deleteLobbyIfEmpty(lobbyToClean, "empty_lobby")
+				} else {
+					lobbyToClean := currentLobby
+					delay := emptyLobbyTTL
+					if lobbyToClean.State == StateEnd {
+						delay = 30 * time.Second
+					}
+					if lobbyToClean.CleanupTimer != nil {
+						lobbyToClean.CleanupTimer.Stop()
+					}
+					lobbyToClean.CleanupTimer = time.AfterFunc(delay, func() {
+						deleteLobbyIfEmpty(lobbyToClean, "abandoned")
+					})
+					currentLobby.Mutex.Unlock()
+				}
+			} else {
+				currentLobby.Mutex.Unlock()
+				broadcastLobbyState(currentLobby)
+			}
+		}
+		ws.Close()
+	}()
 
 	for {
 		var msg map[string]interface{}
@@ -901,60 +881,60 @@ func handleConnections(w http.ResponseWriter, r *http.Request) {
 
 		switch action {
 		case "JOIN_LOBBY":
-            lobbyID := strings.ToUpper(getStringField(msg, "lobby_id"))
-            userIDReq := getStringField(msg, "username")
-            if lobbyID == "" || userIDReq == "" {
-                continue
-            }
+			lobbyID := strings.ToUpper(getStringField(msg, "lobby_id"))
+			userIDReq := getStringField(msg, "username")
+			if lobbyID == "" || userIDReq == "" {
+				continue
+			}
 
-            userID = userIDReq
+			userID = userIDReq
 
-            lobbiesMutex.Lock()
-            if _, exists := lobbies[lobbyID]; !exists {
-                lobbies[lobbyID] = &Lobby{
-                    ID:                 lobbyID,
-                    HostID:             userID,
-                    HostSpotifySession: spotifySessionID,
-                    Users:              make(map[string]*User),
-                    State:              StateLobby,
-                    Votes:              make(map[string]string),
-                    CreatedAt:          time.Now(),
-                }
-            }
-            currentLobby = lobbies[lobbyID]
-            lobbiesMutex.Unlock()
+			lobbiesMutex.Lock()
+			if _, exists := lobbies[lobbyID]; !exists {
+				lobbies[lobbyID] = &Lobby{
+					ID:                 lobbyID,
+					HostID:             userID,
+					HostSpotifySession: spotifySessionID,
+					Users:              make(map[string]*User),
+					State:              StateLobby,
+					Votes:              make(map[string]string),
+					CreatedAt:          time.Now(),
+				}
+			}
+			currentLobby = lobbies[lobbyID]
+			lobbiesMutex.Unlock()
 
-            currentLobby.Mutex.Lock()
-            if currentLobby.CleanupTimer != nil {
-                currentLobby.CleanupTimer.Stop()
-                currentLobby.CleanupTimer = nil
-            }
-            if userID == currentLobby.HostID && spotifySessionID != "" {
-                currentLobby.HostSpotifySession = spotifySessionID
-            }
+			currentLobby.Mutex.Lock()
+			if currentLobby.CleanupTimer != nil {
+				currentLobby.CleanupTimer.Stop()
+				currentLobby.CleanupTimer = nil
+			}
+			if userID == currentLobby.HostID && spotifySessionID != "" {
+				currentLobby.HostSpotifySession = spotifySessionID
+			}
 
-            if existingUser, exists := currentLobby.Users[userID]; exists {
-                if existingUser.Connected && existingUser.Send != nil {
-                    close(existingUser.Send)
-                }
-                existingUser.Conn = ws
-                existingUser.Send = make(chan interface{}, 256)
-                existingUser.Connected = true
-                go writePump(ws, existingUser.Send)
-            } else {
-                newUser := &User{
-                    ID:        userID,
-                    Conn:      ws,
-                    Send:      make(chan interface{}, 256),
-                    Score:     0,
-                    Connected: true,
-                }
-                currentLobby.Users[userID] = newUser
-                go writePump(ws, newUser.Send)
-            }
-            currentLobby.Mutex.Unlock()
+			if existingUser, exists := currentLobby.Users[userID]; exists {
+				if existingUser.Connected && existingUser.Send != nil {
+					close(existingUser.Send)
+				}
+				existingUser.Conn = ws
+				existingUser.Send = make(chan interface{}, 256)
+				existingUser.Connected = true
+				go writePump(ws, existingUser.Send)
+			} else {
+				newUser := &User{
+					ID:        userID,
+					Conn:      ws,
+					Send:      make(chan interface{}, 256),
+					Score:     0,
+					Connected: true,
+				}
+				currentLobby.Users[userID] = newUser
+				go writePump(ws, newUser.Send)
+			}
+			currentLobby.Mutex.Unlock()
 
-            broadcastLobbyState(currentLobby)
+			broadcastLobbyState(currentLobby)
 
 		case "START_SUBMISSION":
 			if currentLobby != nil && userID == currentLobby.HostID {
@@ -984,12 +964,12 @@ func handleConnections(w http.ResponseWriter, r *http.Request) {
 				}
 
 				userSongs = append(userSongs, Song{
-					ID:      trackID,
-					URI:     uri,
-					Name:    getStringField(songMap, "name"),
-					Artist:  getStringField(songMap, "artist"),
-					Img:     getStringField(songMap, "img"),
-					OwnerIDs: []string{userID}
+					ID:       trackID,
+					URI:      uri,
+					Name:     getStringField(songMap, "name"),
+					Artist:   getStringField(songMap, "artist"),
+					Img:      getStringField(songMap, "img"),
+					OwnerIDs: []string{userID},
 				})
 			}
 
@@ -1023,9 +1003,6 @@ func handleConnections(w http.ResponseWriter, r *http.Request) {
 						continue
 					}
 					currentLobby.AllSongs = deduplicateSongs(currentLobby.AllSongs)
-					rand.Shuffle(len(currentLobby.AllSongs), func(i, j int) {
-						currentLobby.AllSongs[i], currentLobby.AllSongs[j] = currentLobby.AllSongs[j], currentLobby.AllSongs[i]
-					})
 					rand.Shuffle(len(currentLobby.AllSongs), func(i, j int) {
 						currentLobby.AllSongs[i], currentLobby.AllSongs[j] = currentLobby.AllSongs[j], currentLobby.AllSongs[i]
 					})
@@ -1106,10 +1083,10 @@ func handleConnections(w http.ResponseWriter, r *http.Request) {
 					currentLobby.Mutex.Unlock()
 				}
 			}
-        case "CLOSE_LOBBY":
-        	if currentLobby != nil && userID == currentLobby.HostID {
-        		deleteLobby(currentLobby, "host_closed")
-        	}
+		case "CLOSE_LOBBY":
+			if currentLobby != nil && userID == currentLobby.HostID {
+				deleteLobby(currentLobby, "host_closed")
+			}
 
 		default:
 			slog.Warn("Unknown WebSocket action received", "action", action, "user_id", userID)
@@ -1144,18 +1121,18 @@ func writePump(ws *websocket.Conn, send chan interface{}) {
 func playNextSong(lobby *Lobby) {
 	lobby.Mutex.Lock()
 	if len(lobby.AllSongs) == 0 {
-    	lobby.State = StateEnd
-    	lobby.PlaybackError = ""
-    	if lobby.EndTimer != nil {
-    		lobby.EndTimer.Stop()
-    	}
-    	lobby.EndTimer = time.AfterFunc(postGameTTL, func() {
-    		deleteLobby(lobby, "game_finished_ttl")
-    	})
-    	lobby.Mutex.Unlock()
-    	broadcastLobbyState(lobby)
-    	return
-    }
+		lobby.State = StateEnd
+		lobby.PlaybackError = ""
+		if lobby.EndTimer != nil {
+			lobby.EndTimer.Stop()
+		}
+		lobby.EndTimer = time.AfterFunc(postGameTTL, func() {
+			deleteLobby(lobby, "game_finished_ttl")
+		})
+		lobby.Mutex.Unlock()
+		broadcastLobbyState(lobby)
+		return
+	}
 
 	lobby.CurrentSong = &lobby.AllSongs[0]
 	lobby.AllSongs = lobby.AllSongs[1:]
