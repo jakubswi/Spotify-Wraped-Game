@@ -1072,9 +1072,6 @@ func handleConnections(w http.ResponseWriter, r *http.Request) {
 			if currentLobby == nil {
 				continue
 			}
-			if !isSongOwner(currentLobby.CurrentSong, userID) {
-				currentLobby.Votes[userID] = votedFor
-			}
 			votedFor := getStringField(msg, "voted_for", "vote", "player", "target")
 			if votedFor == "" {
 				continue
@@ -1082,7 +1079,7 @@ func handleConnections(w http.ResponseWriter, r *http.Request) {
 
 			currentLobby.Mutex.Lock()
 			if currentLobby.State == StateVoting && currentLobby.CurrentSong != nil {
-				if !strings.EqualFold(currentLobby.CurrentSong.OwnerID, userID) {
+				if !isSongOwner(currentLobby.CurrentSong, userID) {
 					currentLobby.Votes[userID] = votedFor
 				}
 			}

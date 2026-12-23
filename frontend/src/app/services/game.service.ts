@@ -16,7 +16,7 @@ export interface Song {
   name: string;
   artist: string;
   img: string;
-  owner_id: string;
+  owner_ids?: string[];
 }
 
 export interface GameState {
