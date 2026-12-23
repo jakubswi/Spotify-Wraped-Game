@@ -84,11 +84,6 @@ type SpotifyUserSession struct {
 	Mutex        sync.Mutex
 }
 
-type RoundTrack struct {
-	Track    SpotifyTrack `json:"track"`
-	OwnerIDs []string     `json:"ownerIds"`
-}
-
 var lobbies = make(map[string]*Lobby)
 var lobbiesMutex = sync.Mutex{}
 
